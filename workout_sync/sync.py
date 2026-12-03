@@ -4,14 +4,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
 from . import db as D
+from .cardio import hr_histogram
 from .config import Settings
 from .fitfile import build_fit
-from .model import Workout
+from .model import Sample, Workout
 from .notify import send_alert
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ class StravaSource(Protocol):
     def list_activities(self, after: float, before: float | None = None) -> list[dict]: ...
     def activity(self, activity_id: int) -> dict: ...
     def workout(self, activity_id: int, detail: dict | None = None) -> Workout: ...
+    def hr_stream(self, activity_id: int) -> list[Sample]: ...
 
 
 class Uploader(Protocol):
@@ -67,7 +69,8 @@ class Syncer:
             self._pending = trigger
             return False
 
-    def run(self, trigger: str = "manual", backfill: tuple[datetime, datetime] | None = None) -> dict:
+    def run(self, trigger: str = "manual", backfill: tuple[datetime, datetime] | None = None,
+            cardio_only: bool = False) -> dict:
         if not self._lock.acquire(blocking=False):
             return {"status": "busy"}
         started = time.time()
@@ -75,8 +78,11 @@ class Syncer:
         try:
             if not self.strava.connected:
                 raise RuntimeError("Strava is not connected")
-            self._discover(summary, backfill)
-            self._upload(summary)
+            self._discover(summary, backfill, cardio_only=cardio_only)
+            if not cardio_only:
+                self._upload(summary)
+            if self.s.cardio_enabled or cardio_only:
+                self._fetch_missing_hr()
         except Exception as e:
             log.exception("Sync failed")
             summary["status"] = "error"
@@ -96,7 +102,8 @@ class Syncer:
             self.start_background(again)
         return summary
 
-    def _discover(self, summary: dict, backfill: tuple[datetime, datetime] | None) -> None:
+    def _discover(self, summary: dict, backfill: tuple[datetime, datetime] | None, *,
+                  cardio_only: bool = False) -> None:
         if backfill:
             after, before = backfill[0].timestamp(), backfill[1].timestamp()
         else:
@@ -108,12 +115,15 @@ class Syncer:
             detail = self.strava.activity(aid)  # the list doesn't include device_name
             device = detail.get("device_name") or ""
             reason = None
+            targets = [] if cardio_only else self.s.targets
             if detail.get("manual"):
                 reason = "manual entry"
+            elif cardio_only:
+                reason = "cardio load history"
             elif not device_matches(device, self.s.device_filter):
                 reason = f"device '{device or 'unknown'}' not in DEVICE_FILTER"
             self.db.add_activity(aid, detail.get("name", ""), detail.get("sport_type", ""),
-                                 detail.get("start_date", ""), device, self.s.targets, reason)
+                                 detail.get("start_date", ""), device, targets, reason)
             if not reason:
                 summary["new"] += 1
 
@@ -124,6 +134,7 @@ class Syncer:
             todo = [t for t in targets if self.db.needs(row, t, self.s.max_attempts)]
             try:
                 workout = self.strava.workout(aid)
+                self.db.set_hr_hist(aid, hr_histogram(workout.samples))
                 fit_path = self.write_fit(workout)
             except Exception as e:
                 for t in todo:
@@ -138,6 +149,21 @@ class Syncer:
                 except Exception as e:
                     log.exception("Upload of %s to %s failed", aid, t)
                     self._fail(summary, aid, t, row["name"], str(e))
+
+    def _fetch_missing_hr(self) -> None:
+        since_iso = (datetime.now(timezone.utc) - timedelta(days=210)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for row in self.db.activities_missing_hr(since_iso=since_iso):
+            aid = row["strava_id"]
+            try:
+                if hasattr(self.strava, "hr_stream"):
+                    samples = self.strava.hr_stream(aid)
+                else:
+                    samples = self.strava.workout(aid).samples
+                self.db.set_hr_hist(aid, hr_histogram(samples))
+            except Exception as e:
+                log.warning("Could not fetch HR stream for %s: %s", aid, e)
+                if "rate limit" in str(e).lower():
+                    break
 
     def _fail(self, summary: dict, aid: int, target: str, name: str, err: str) -> None:
         self.db.set_status(aid, target, D.FAILED, err[:500], count_attempt=True)

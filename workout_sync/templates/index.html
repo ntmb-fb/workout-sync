@@ -6,10 +6,16 @@
 <title>workout-sync</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2025; --muted:#6b7280; --line:#e5e7eb;
-          --ok:#15803d; --bad:#b91c1c; --warn:#a16207; --accent:#2563eb; }
+          --ok:#15803d; --bad:#b91c1c; --warn:#a16207; --accent:#2563eb;
+          --z-detrain:rgba(107,114,128,.11); --z-maint:rgba(37,99,235,.10);
+          --z-prod:rgba(21,128,61,.12); --z-over:rgba(185,28,28,.11);
+          --c-strain:#ea580c; --c-tol:#2563eb; --c-bar:#38bdf8; --c-bar-hi:#0284c7; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#111317; --card:#1a1d23; --fg:#e8eaed; --muted:#9aa0a8; --line:#2c3038;
-            --ok:#4ade80; --bad:#f87171; --warn:#facc15; --accent:#60a5fa; }
+            --ok:#4ade80; --bad:#f87171; --warn:#facc15; --accent:#60a5fa;
+            --z-detrain:rgba(154,160,168,.10); --z-maint:rgba(96,165,250,.13);
+            --z-prod:rgba(74,222,128,.12); --z-over:rgba(248,113,113,.13);
+            --c-strain:#fb923c; --c-tol:#60a5fa; --c-bar:#0ea5e9; --c-bar-hi:#38bdf8; }
   }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg);
@@ -37,6 +43,30 @@
   td.name { white-space:normal; min-width:160px; }
   a { color:var(--accent); }
   .detail { color:var(--muted); font-size:12px; white-space:normal; max-width:260px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid var(--line); }
+  .pill.Productive { color:var(--ok); border-color:var(--ok); }
+  .pill.Maintaining { color:var(--accent); border-color:var(--accent); }
+  .pill.Detraining { color:var(--muted); }
+  .pill.Overreaching { color:var(--bad); border-color:var(--bad); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:10px; margin:10px 0; }
+  .stat { background:var(--bg); border-radius:8px; padding:8px 10px; }
+  .stat .val { font-size:18px; font-weight:600; }
+  .cl-bar { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin:8px 0 6px; }
+  .cl-tabs { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .cl-tabs button { border:0; border-radius:0; background:transparent; color:var(--muted); padding:3px 10px; font-size:12px; font-weight:600; }
+  .cl-tabs button + button { border-left:1px solid var(--line); }
+  .cl-tabs button.active { background:var(--accent); color:#fff; }
+  .cl-toggle { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; }
+  .cl-toggle input { width:auto; margin:0; }
+  .cl-wrap { position:relative; }
+  .cl-subhdr { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); margin:6px 0 2px; }
+  .cl-svg { width:100%; height:auto; display:block; touch-action:pan-y; }
+  .cl-svg text { font-family:inherit; font-size:10.5px; fill:var(--muted); }
+  .cl-tip { position:absolute; top:8px; pointer-events:none; background:var(--card); border:1px solid var(--line);
+            border-radius:8px; padding:7px 10px; font-size:12px; box-shadow:0 4px 16px rgba(0,0,0,.15);
+            display:none; z-index:5; min-width:175px; }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--muted); flex-wrap:wrap; align-items:center; justify-content:space-between; margin-top:4px; }
+  .sw { display:inline-block; width:10px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
 </style>
 </head>
 <body>
@@ -60,6 +90,65 @@
       </div>
       <form method="post" action="/sync-now"><button>Sync now</button></form>
     </div>
+  </div>
+
+  <div class="card">
+    {% if not cardio.enabled %}
+      <h2>Cardio Load <span class="muted">(off)</span></h2>
+      <div class="muted">{{ cardio.reason }}</div>
+    {% else %}
+      {% set t = cardio.today %}
+      <div class="row" style="align-items:center">
+        <div>
+          <h2 style="margin-bottom:2px">Cardio Load
+            <span class="pill {{ t.ui_status }}">{{ t.ui_status }}</span>
+            {% if t.status == 'RECOVERY_AFTER_OVERREACHING' %}<span class="muted">· Recovery</span>
+            {% elif t.status == 'PRODUCTIVE_ALMOST_OVERREACHING' %}<span class="muted">· Near overreaching</span>
+            {% elif t.status == 'PRODUCTIVE_DROPPED_FROM_OVERREACHING' %}<span class="muted">· Low baseline</span>{% endif %}
+          </h2>
+          <div class="muted">HR {{ cardio.settings.hr_rest }}–{{ cardio.settings.hr_max }} bpm ({{ cardio.settings.sex }}) · injury/illness risk: {{ t.risk|lower|replace('_', ' ') }}</div>
+        </div>
+        <div style="flex:0; white-space:nowrap">
+          <a href="/cardio-load" class="btn ghost" style="border:1px solid var(--line); color:var(--accent); background:transparent; padding:4px 10px; font-size:13px;">JSON</a>
+          {% if strava.connected %}<form class="inline" method="post" action="/cardio-load/backfill"><button class="ghost">Import 90d history</button></form>{% endif %}
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="muted">Strain (7d)</div><div class="val">{{ '%.1f'|format(t.strain) }}</div></div>
+        <div class="stat"><div class="muted">Tolerance (28d)</div><div class="val">{{ '%.1f'|format(t.tolerance) }}</div></div>
+        <div class="stat"><div class="muted">Ratio</div><div class="val">{{ '%.2f'|format(t.ratio) }}{% if t.overreaching_threshold > 0 %} <span class="muted" style="font-size:12px; font-weight:400">/ {{ '%.2f'|format(t.overreaching_threshold) }}</span>{% endif %}</div></div>
+        <div class="stat"><div class="muted">90d session avg</div><div class="val">{{ '%.1f'|format(t.avg_90d_load) }}</div></div>
+      </div>
+      <div class="cl-bar">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <div class="cl-tabs" id="cl-range">
+            <button type="button" data-days="28" class="active">1M</button>
+            <button type="button" data-days="90">3M</button>
+            <button type="button" data-days="180">6M</button>
+          </div>
+          <label class="cl-toggle"><input type="checkbox" id="cl-forecast" checked> Forecast</label>
+        </div>
+        <span class="muted" id="cl-span">{{ cardio.days[0].date }} → {{ t.date }}</span>
+      </div>
+      <div class="cl-wrap" id="cl-wrap">
+        <div class="cl-subhdr">
+          <span>Cardio Load Status (Ratio = Strain / Tolerance)</span>
+          <span id="cl-hover-hint" class="muted">Hover chart to inspect</span>
+        </div>
+        <svg class="cl-svg" id="cardio-status-chart" viewBox="0 0 880 185" aria-label="Polar Flow style Cardio Load Status chart"></svg>
+        <div class="cl-subhdr">
+          <span>Cardio Load Buildup</span>
+          <span>
+            <span class="sw" style="background:var(--c-bar)"></span>Daily load
+            <span style="margin-left:8px"><span class="sw" style="background:var(--c-strain)"></span>Strain</span>
+            <span style="margin-left:8px"><span class="sw" style="background:var(--c-tol)"></span>Tolerance</span>
+          </span>
+        </div>
+        <svg class="cl-svg" id="cardio-load-chart" viewBox="0 0 880 175" aria-label="Daily TRIMP, Strain and Tolerance chart"></svg>
+        <div class="cl-tip" id="cardio-tip"></div>
+      </div>
+      <script id="cardio-data" type="application/json">{{ cardio | tojson }}</script>
+    {% endif %}
   </div>
 
   <div class="grid">
@@ -128,7 +217,7 @@
     <h2>Activities</h2>
     {% if not rows %}<div class="muted">Nothing yet. New WorkOutDoors activities on Strava will show up here.</div>{% else %}
     <div class="table-wrap"><table>
-      <tr><th>Date</th><th>Activity</th><th>Garmin</th><th>Polar</th></tr>
+      <tr><th>Date</th><th>Activity</th>{% if cardio.enabled %}<th>Load</th>{% endif %}<th>Garmin</th><th>Polar</th></tr>
       {% for r in rows %}
       <tr>
         <td>{{ (r.start_date or '')[:16]|replace('T', ' ') }}</td>
@@ -138,6 +227,15 @@
             {% if r.garmin_status not in ('skipped', None) or r.polar_status not in ('skipped', None) %} · <a href="/fit/{{ r.strava_id }}.fit">FIT</a>{% endif %}</div>
           {% if r.skipped_reason %}<div class="detail">Skipped: {{ r.skipped_reason }}</div>{% endif %}
         </td>
+        {% if cardio.enabled %}
+        <td>
+          {% set sl = session_loads.get(r.strava_id) %}
+          {% if sl %}
+            {{ '%.0f'|format(sl[0]) }}
+            {% if sl[1] %}<div class="detail">{{ sl[1]|lower|replace('_', ' ') }}</div>{% endif %}
+          {% else %}<span class="muted">–</span>{% endif %}
+        </td>
+        {% endif %}
         {% for t in ('garmin', 'polar') %}
         {% set st = r[t ~ '_status'] %}
         <td>
@@ -153,5 +251,291 @@
     {% endif %}
   </div>
 </main>
+{% if cardio.enabled %}
+<script>
+(() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const statusSvg = document.getElementById("cardio-status-chart");
+  const loadSvg = document.getElementById("cardio-load-chart");
+  const tipEl = document.getElementById("cardio-tip");
+  const wrapEl = document.getElementById("cl-wrap");
+  const spanEl = document.getElementById("cl-span");
+  const fcToggle = document.getElementById("cl-forecast");
+  const dataEl = document.getElementById("cardio-data");
+  if (!statusSvg || !loadSvg || !dataEl) return;
+
+  const COLORS = {
+    DETRAINING: "var(--muted)",
+    RECOVERY_AFTER_OVERREACHING: "var(--muted)",
+    MAINTAINING: "var(--accent)",
+    PRODUCTIVE: "var(--ok)",
+    PRODUCTIVE_DROPPED_FROM_OVERREACHING: "var(--ok)",
+    PRODUCTIVE_ALMOST_OVERREACHING: "var(--ok)",
+    OVERREACHING: "var(--bad)",
+  };
+  const SUB = {
+    RECOVERY_AFTER_OVERREACHING: "Recovery",
+    PRODUCTIVE_ALMOST_OVERREACHING: "Near overreaching",
+    PRODUCTIVE_DROPPED_FROM_OVERREACHING: "Low baseline",
+  };
+  const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const fmtDate = (iso) => {
+    const [, m, d] = iso.split("-").map(Number);
+    return MON[m - 1] + " " + d;
+  };
+  const el = (tag, attrs = {}, text = "") => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text) n.textContent = text;
+    return n;
+  };
+
+  let state = JSON.parse(dataEl.textContent);
+  let activeSeries = [];
+  let histCount = 0;
+  let xPos = () => 0;
+  let hoverEls = {};
+
+  function buildSeries() {
+    const days = state.days || [];
+    const fc = fcToggle.checked ? (state.forecast || []) : [];
+    histCount = days.length;
+    activeSeries = days.map((d) => ({ ...d, isFc: false })).concat(fc.map((d) => ({ ...d, isFc: true })));
+    if (activeSeries.length && spanEl) {
+      spanEl.textContent = activeSeries[0].date + " \u2192 " + activeSeries[activeSeries.length - 1].date + (fc.length ? " (incl. forecast)" : "");
+    }
+  }
+
+  function niceMax(val) {
+    if (val <= 10) return 10;
+    const mag = Math.pow(10, Math.floor(Math.log10(val)));
+    for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+      if (m * mag >= val) return m * mag;
+    }
+    return Math.ceil(val);
+  }
+
+  function render() {
+    buildSeries();
+    statusSvg.replaceChildren();
+    loadSvg.replaceChildren();
+    const n = activeSeries.length;
+    if (!n) return;
+
+    const W = 880, padL = 42, padR = 76, plotW = W - padL - padR;
+    const step = plotW / Math.max(n, 1);
+    xPos = (i) => +(padL + (i + 0.5) * step).toFixed(1);
+    const xLeft = padL, xRight = W - padR;
+
+    // ---- 1. Top chart: Cardio Load Status ----
+    const H1 = 185, pT1 = 10, pB1 = 12, pH1 = H1 - pT1 - pB1;
+    const maxR = Math.max(1.8, ...activeSeries.map((d) => Math.max(d.ratio, d.threshold_line || 1.3)));
+    const yMax1 = Math.ceil(maxR * 5) / 5 + 0.1;
+    const y1 = (r) => +(pT1 + (1 - Math.min(Math.max(r, 0), yMax1) / yMax1) * pH1).toFixed(1);
+
+    // Zone bands
+    statusSvg.append(
+      el("rect", { x: xLeft, y: y1(0.8), width: plotW, height: y1(0) - y1(0.8), fill: "var(--z-detrain)" }),
+      el("rect", { x: xLeft, y: y1(1.0), width: plotW, height: y1(0.8) - y1(1.0), fill: "var(--z-maint)" })
+    );
+    // Productive (1.0 -> threshold_line) & Overreaching (threshold_line -> yMax1) polygons
+    const thrPtsTop = activeSeries.map((d, i) => `${i === 0 ? xLeft : xPos(i)},${y1(d.threshold_line || 1.3)}`);
+    thrPtsTop.push(`${xRight},${y1(activeSeries[n - 1].threshold_line || 1.3)}`);
+    const prodPoly = [...thrPtsTop, `${xRight},${y1(1.0)}`, `${xLeft},${y1(1.0)}`].join(" ");
+    const overPoly = [`${xLeft},${y1(yMax1)}`, `${xRight},${y1(yMax1)}`, ...thrPtsTop.slice().reverse()].join(" ");
+    statusSvg.append(
+      el("polygon", { points: prodPoly, fill: "var(--z-prod)" }),
+      el("polygon", { points: overPoly, fill: "var(--z-over)" })
+    );
+
+    // Grid lines & ticks
+    for (const t of [0, 0.8, 1.0, 1.3]) {
+      const yy = y1(t);
+      statusSvg.append(
+        el("line", { x1: xLeft, y1: yy, x2: xRight, y2: yy, stroke: "var(--line)", "stroke-width": 1, ...(t === 1.0 ? {} : { "stroke-dasharray": "3 3" }) }),
+        el("text", { x: xLeft - 6, y: yy + 3.5, "text-anchor": "end" }, t.toFixed(1))
+      );
+    }
+    statusSvg.append(el("text", { x: xLeft - 6, y: y1(yMax1) + 8, "text-anchor": "end" }, yMax1.toFixed(1)));
+
+    // Right-side zone labels
+    const zoneLabel = (txt, val, color) => {
+      const t = el("text", { x: xRight + 6, y: y1(val) + 3.5 }, txt);
+      t.style.fill = color;
+      return t;
+    };
+    const lastThr = activeSeries[n - 1].threshold_line || 1.3;
+    statusSvg.append(
+      zoneLabel("Detraining", 0.4, "var(--muted)"),
+      zoneLabel("Maintaining", 0.9, "var(--accent)"),
+      zoneLabel("Productive", Math.min((1.0 + lastThr) / 2, yMax1 - 0.15), "var(--ok)"),
+      zoneLabel("Overreaching", Math.min(lastThr + (yMax1 - lastThr) / 2, yMax1 - 0.08), "var(--bad)")
+    );
+
+    // Dynamic threshold curve
+    statusSvg.append(el("polyline", {
+      fill: "none", stroke: "var(--bad)", "stroke-width": 1.25, "stroke-dasharray": "4 3", opacity: "0.75",
+      points: activeSeries.map((d, i) => `${xPos(i)},${y1(d.threshold_line || 1.3)}`).join(" "),
+    }));
+
+    // Today divider if forecast present
+    if (histCount > 0 && histCount < n) {
+      const tx = ((xPos(histCount - 1) + xPos(histCount)) / 2).toFixed(1);
+      statusSvg.append(
+        el("line", { x1: tx, y1: pT1, x2: tx, y2: H1 - pB1, stroke: "var(--muted)", "stroke-width": 1, "stroke-dasharray": "3 3" }),
+        el("text", { x: tx, y: pT1 + 9, "text-anchor": "middle" }, "Today")
+      );
+    }
+
+    // Ratio polylines (history solid, forecast dotted)
+    const histPts1 = activeSeries.slice(0, histCount).map((d, i) => `${xPos(i)},${y1(d.ratio)}`);
+    if (histPts1.length > 1) {
+      statusSvg.append(el("polyline", { fill: "none", stroke: "var(--fg)", "stroke-width": 2, points: histPts1.join(" ") }));
+    }
+    if (histCount < n) {
+      const fcPts1 = activeSeries.slice(Math.max(0, histCount - 1)).map((d, idx) => {
+        const i = Math.max(0, histCount - 1) + idx;
+        return `${xPos(i)},${y1(d.ratio)}`;
+      });
+      statusSvg.append(el("polyline", { fill: "none", stroke: "var(--muted)", "stroke-width": 1.75, "stroke-dasharray": "4 4", points: fcPts1.join(" ") }));
+    }
+
+    // Ratio dots (show every day when <= 35 points, else status transitions + weekly)
+    const dotR = n <= 45 ? 3.2 : 2.2;
+    activeSeries.forEach((d, i) => {
+      const isTrans = i === 0 || i === histCount - 1 || d.status !== activeSeries[i - 1].status;
+      if (n > 45 && !isTrans && i % 3 !== 0) return;
+      const isRec = d.status === "RECOVERY_AFTER_OVERREACHING";
+      const col = COLORS[d.status] || "var(--fg)";
+      statusSvg.append(el("circle", {
+        cx: xPos(i), cy: y1(d.ratio), r: dotR,
+        fill: isRec ? "var(--card)" : col,
+        stroke: col, "stroke-width": isRec ? 1.6 : 1,
+        opacity: d.isFc ? "0.7" : "1",
+      }));
+    });
+
+    // ---- 2. Bottom chart: Daily TRIMP bars + Strain + Tolerance ----
+    const H2 = 175, pT2 = 8, pB2 = 24, pH2 = H2 - pT2 - pB2;
+    const rawMax2 = Math.max(10, ...activeSeries.map((d) => Math.max(d.trimp, d.strain, d.tolerance)));
+    const yMax2 = niceMax(rawMax2);
+    const y2 = (v) => +(pT2 + (1 - Math.max(v, 0) / yMax2) * pH2).toFixed(1);
+
+    for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
+      const v = yMax2 * frac, yy = y2(v);
+      loadSvg.append(
+        el("line", { x1: xLeft, y1: yy, x2: xRight, y2: yy, stroke: "var(--line)", "stroke-width": 1 }),
+        el("text", { x: xLeft - 6, y: yy + 3.5, "text-anchor": "end" }, Math.round(v).toString())
+      );
+    }
+
+    const barW = Math.max(2, +(step * 0.62).toFixed(1));
+    activeSeries.forEach((d, i) => {
+      if (d.trimp <= 0) return;
+      const by = y2(d.trimp);
+      loadSvg.append(el("rect", {
+        x: +(xPos(i) - barW / 2).toFixed(1), y: by, width: barW, height: +(y2(0) - by).toFixed(1),
+        fill: "var(--c-bar)", rx: barW > 4 ? 1.5 : 0.5, opacity: d.isFc ? "0.4" : "0.78",
+      }));
+    });
+
+    if (histCount > 0 && histCount < n) {
+      const tx = ((xPos(histCount - 1) + xPos(histCount)) / 2).toFixed(1);
+      loadSvg.append(el("line", { x1: tx, y1: pT2, x2: tx, y2: H2 - pB2, stroke: "var(--muted)", "stroke-width": 1, "stroke-dasharray": "3 3" }));
+    }
+
+    const drawCurve = (key, color, dash) => {
+      const hp = activeSeries.slice(0, histCount).map((d, i) => `${xPos(i)},${y2(d[key])}`);
+      if (hp.length > 1) loadSvg.append(el("polyline", { fill: "none", stroke: color, "stroke-width": 2, ...(dash ? { "stroke-dasharray": dash } : {}), points: hp.join(" ") }));
+      if (histCount < n) {
+        const fp = activeSeries.slice(Math.max(0, histCount - 1)).map((d, idx) => `${xPos(Math.max(0, histCount - 1) + idx)},${y2(d[key])}`);
+        loadSvg.append(el("polyline", { fill: "none", stroke: color, "stroke-width": 1.6, "stroke-dasharray": "3 3", opacity: "0.75", points: fp.join(" ") }));
+      }
+    };
+    drawCurve("tolerance", "var(--c-tol)", "");
+    drawCurve("strain", "var(--c-strain)", "");
+
+    // X-axis date ticks
+    const tickEvery = n <= 45 ? 7 : n <= 105 ? 14 : 28;
+    for (let i = 0; i < n; i += tickEvery) {
+      loadSvg.append(el("text", { x: xPos(i), y: H2 - 7, "text-anchor": "middle" }, fmtDate(activeSeries[i].date)));
+    }
+
+    // Hover crosshair & dots (shared across both SVGs)
+    const ch1 = el("line", { y1: pT1, y2: H1 - pB1, stroke: "var(--fg)", "stroke-width": 1, opacity: "0.35", style: "display:none" });
+    const d1 = el("circle", { r: 4.5, fill: "var(--fg)", stroke: "var(--card)", "stroke-width": 1.5, style: "display:none" });
+    const ch2 = el("line", { y1: pT2, y2: H2 - pB2, stroke: "var(--fg)", "stroke-width": 1, opacity: "0.35", style: "display:none" });
+    const d2s = el("circle", { r: 4, fill: "var(--c-strain)", stroke: "var(--card)", "stroke-width": 1.5, style: "display:none" });
+    const d2t = el("circle", { r: 4, fill: "var(--c-tol)", stroke: "var(--card)", "stroke-width": 1.5, style: "display:none" });
+    statusSvg.append(ch1, d1);
+    loadSvg.append(ch2, d2t, d2s);
+    hoverEls = { ch1, d1, ch2, d2s, d2t, y1, y2, step, padL, xRight };
+  }
+
+  function showHover(clientX, svgEl) {
+    if (!activeSeries.length) return;
+    const rect = svgEl.getBoundingClientRect();
+    const svgX = ((clientX - rect.left) / rect.width) * 880;
+    const idx = Math.max(0, Math.min(activeSeries.length - 1, Math.round((svgX - hoverEls.padL) / hoverEls.step - 0.5)));
+    const d = activeSeries[idx];
+    const cx = xPos(idx);
+
+    hoverEls.ch1.setAttribute("x1", cx); hoverEls.ch1.setAttribute("x2", cx); hoverEls.ch1.style.display = "";
+    hoverEls.d1.setAttribute("cx", cx); hoverEls.d1.setAttribute("cy", hoverEls.y1(d.ratio));
+    hoverEls.d1.setAttribute("fill", COLORS[d.status] || "var(--fg)"); hoverEls.d1.style.display = "";
+    hoverEls.ch2.setAttribute("x1", cx); hoverEls.ch2.setAttribute("x2", cx); hoverEls.ch2.style.display = "";
+    hoverEls.d2s.setAttribute("cx", cx); hoverEls.d2s.setAttribute("cy", hoverEls.y2(d.strain)); hoverEls.d2s.style.display = "";
+    hoverEls.d2t.setAttribute("cx", cx); hoverEls.d2t.setAttribute("cy", hoverEls.y2(d.tolerance)); hoverEls.d2t.style.display = "";
+
+    const sub = SUB[d.status] ? ` (${SUB[d.status]})` : "";
+    const thrTxt = d.overreaching_threshold > 0 ? d.overreaching_threshold.toFixed(2) : "\u2013";
+    tipEl.innerHTML =
+      `<div><b>${d.date}</b>${d.isFc ? ' <span class="muted">(Forecast)</span>' : ""}</div>` +
+      `<div style="color:${COLORS[d.status] || "var(--fg)"}; font-weight:600">${d.ui_status}${sub}</div>` +
+      `<div>Ratio: <b>${d.ratio.toFixed(2)}</b> <span class="muted">(thr ${thrTxt})</span></div>` +
+      `<div>Daily TRIMP: <b>${d.trimp.toFixed(1)}</b></div>` +
+      `<div><span style="color:var(--c-strain)">Strain:</span> <b>${d.strain.toFixed(1)}</b> · <span style="color:var(--c-tol)">Tol:</span> <b>${d.tolerance.toFixed(1)}</b></div>`;
+    tipEl.style.display = "block";
+    const pct = (cx / 880) * 100;
+    if (pct > 62) {
+      tipEl.style.left = "auto";
+      tipEl.style.right = (100 - pct + 2).toFixed(1) + "%";
+    } else {
+      tipEl.style.right = "auto";
+      tipEl.style.left = (pct + 2).toFixed(1) + "%";
+    }
+  }
+
+  function hideHover() {
+    tipEl.style.display = "none";
+    for (const k of ["ch1", "d1", "ch2", "d2s", "d2t"]) {
+      if (hoverEls[k]) hoverEls[k].style.display = "none";
+    }
+  }
+
+  for (const s of [statusSvg, loadSvg]) {
+    s.addEventListener("pointermove", (e) => showHover(e.clientX, s));
+    s.addEventListener("pointerleave", hideHover);
+  }
+  fcToggle.addEventListener("change", render);
+
+  document.querySelectorAll("#cl-range button").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      document.querySelectorAll("#cl-range button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      try {
+        const res = await fetch("/cardio-load?days=" + btn.dataset.days, { credentials: "same-origin" });
+        if (res.ok) {
+          state = await res.json();
+          render();
+        }
+      } catch (_) {}
+    });
+  });
+
+  render();
+})();
+</script>
+{% endif %}
 </body>
 </html>

@@ -30,6 +30,7 @@ Watch app ──auto upload──▶ Strava ──▶ workout-sync ──▶ Gar
 - Retries failures automatically (3 times by default). After that, you can press **Resend**.
 - Optionally emails you when something fails.
 - Starts from the day you connect Strava. To copy older activities, use **Import older activities**.
+- Optionally computes Polar-compatible Cardio Load (per-workout TRIMP, Strain, Tolerance and Status) from Strava heart-rate streams in the web UI and at `GET /cardio-load`.
 
 What it does **not** do: it doesn't copy edits or deletes made later, and it doesn't copy
 anything from Garmin or Polar back to Strava.
@@ -145,6 +146,7 @@ All settings are environment variables in `.env`.
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_TO` | – | Failure emails. For Gmail, use `smtp.gmail.com`, port `587` and an [app password](https://myaccount.google.com/apppasswords). |
 | `PORT` | `8080` | Port inside the container. |
 | `LOG_LEVEL` | `INFO` | Log detail. |
+| `HR_MAX`, `HR_REST`, `SEX` | `0`, `0`, `male` | Optional max/resting heart rate (bpm) and sex (`male`/`female`) for Polar-compatible Cardio Load. |
 
 ## Troubleshooting
 
@@ -181,8 +183,9 @@ Code layout (`workout_sync/`):
 | `fitfile.py` | `Workout` → FIT file |
 | `garmin.py` | Garmin login (with MFA) and upload |
 | `polar.py` | `Workout` → Polar protobuf messages and upload |
+| `cardio.py` | Polar-compatible TRIMP, Strain, Tolerance and Cardio Load Status |
 | `sync.py` | One sync run: find new activities, upload, retry |
-| `app.py` | Web UI, `/sync`, Strava webhook, schedule |
+| `app.py` | Web UI, `/sync`, `/cardio-load`, Strava webhook, schedule |
 
 A GitHub Action runs the tests and publishes the `linux/amd64` image to Docker Hub on every push to `main`.
 It needs one repository secret: `DOCKERHUB_TOKEN` (a Docker Hub access token with Read & Write).

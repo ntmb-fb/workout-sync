@@ -40,6 +40,9 @@ class Settings:
     smtp_password: str = ""
     alert_to: str = ""
     webhook_url: str = ""  # public base URL Strava can reach; empty = no webhook
+    hr_max: int = 0
+    hr_rest: int = 0
+    sex: str = "male"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,6 +67,9 @@ class Settings:
             smtp_password=e("SMTP_PASSWORD", ""),
             alert_to=e("ALERT_TO", ""),
             webhook_url=e("WEBHOOK_URL", "").rstrip("/"),
+            hr_max=int(e("HR_MAX") or "0"),
+            hr_rest=int(e("HR_REST") or "0"),
+            sex=(e("SEX") or "male").strip() or "male",
         )
         if e("SYNC_TIMES") is not None:
             s.sync_times = _list(e("SYNC_TIMES"))
@@ -90,3 +96,7 @@ class Settings:
     @property
     def targets(self) -> list[str]:
         return [t for t, on in (("garmin", self.garmin_enabled), ("polar", self.polar_enabled)) if on]
+
+    @property
+    def cardio_enabled(self) -> bool:
+        return self.hr_max > self.hr_rest > 0

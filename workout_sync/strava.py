@@ -138,6 +138,12 @@ class Strava:
         laps = self._get(f"/activities/{activity_id}/laps") or []
         return to_workout(detail, streams, laps)
 
+    def hr_stream(self, activity_id: int) -> list[Sample]:
+        streams = self._get(f"/activities/{activity_id}/streams", keys="time,heartrate", key_by_type="true") or {}
+        times = _stream(streams, "time")
+        hrs = _stream(streams, "heartrate")
+        return [Sample(t=int(t), hr=hrs[i] if i < len(hrs) else None) for i, t in enumerate(times)]
+
 
 def _stream(streams, key) -> list:
     # key_by_type=true gives a dict; without it Strava returns a list of {type, data}

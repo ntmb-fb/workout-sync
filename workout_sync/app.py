@@ -1,14 +1,16 @@
 """Web UI, /sync endpoint and the schedule."""
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -18,6 +20,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 
 from . import db as D
+from .cardio import SessionLoad, build_report, cardio_load_from_hist, local_date
 from .config import Settings
 from .garmin import Garmin
 from .model import Workout
@@ -33,6 +36,14 @@ WEBHOOK_ERROR = "strava_webhook_error"
 
 def _redirect(msg: str = "") -> RedirectResponse:
     return RedirectResponse("/" + (f"?msg={quote(msg)}" if msg else ""), status_code=303)
+
+
+def _today_in_tz(tz_name: str) -> datetime:
+    try:
+        tz = ZoneInfo(tz_name or "UTC")
+    except ZoneInfoNotFoundError:
+        tz = timezone.utc
+    return datetime.now(tz)
 
 
 def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garmin | None = None,
@@ -62,6 +73,42 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
         if creds and secrets.compare_digest(creds.password.encode(), settings.admin_password.encode()):
             return
         raise HTTPException(401, "Login required", headers={"WWW-Authenticate": 'Basic realm="workout-sync"'})
+
+    def _check_token_or_basic(request: Request, token: str, creds: HTTPBasicCredentials | None) -> None:
+        token = token or request.headers.get("X-Sync-Token", "")
+        ok_token = bool(token) and secrets.compare_digest(token.encode(), settings.sync_token.encode())
+        ok_basic = bool(creds) and secrets.compare_digest(creds.password.encode(), settings.admin_password.encode())
+        if not (ok_token or ok_basic):
+            raise HTTPException(401, "Bad or missing token")
+
+    def _cardio_report(days: int = 28, forecast_days: int = 14) -> tuple[dict, dict[int, tuple[float, str]]]:
+        if not settings.cardio_enabled:
+            return {"enabled": False, "reason": "Set HR_MAX and HR_REST in .env to enable Cardio Load."}, {}
+        today = _today_in_tz(settings.timezone).date()
+        since_iso = (today - timedelta(days=max(days, 28) + 100)).isoformat()
+        sessions: list[SessionLoad] = []
+        for row in db.activities_with_hr(since_iso=since_iso):
+            hist = json.loads(row["hr_hist"])
+            load = cardio_load_from_hist(hist, settings.hr_rest, settings.hr_max, settings.sex)
+            sessions.append(SessionLoad(
+                strava_id=row["strava_id"],
+                local_date=local_date(row["start_date"], settings.timezone),
+                load=load,
+                has_hr=bool(hist),
+            ))
+        daily, session_meta = build_report(sessions, today=today, window_days=days, forecast_days=forecast_days)
+        history = daily[:-forecast_days] if forecast_days > 0 else daily
+        forecast = daily[-forecast_days:] if forecast_days > 0 else []
+        day_dicts = [d.to_dict() for d in history]
+        forecast_dicts = [d.to_dict() for d in forecast]
+        payload = {
+            "enabled": True,
+            "settings": {"hr_max": settings.hr_max, "hr_rest": settings.hr_rest, "sex": settings.sex},
+            "today": day_dicts[-1],
+            "days": day_dicts,
+            "forecast": forecast_dicts,
+        }
+        return payload, session_meta
 
     scheduler = BackgroundScheduler(timezone=settings.timezone)
     for t in settings.sync_times:
@@ -118,21 +165,34 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
 
     @app.post("/sync")
     def sync(request: Request, token: str = "", creds: HTTPBasicCredentials | None = Depends(basic)):
-        token = token or request.headers.get("X-Sync-Token", "")
-        ok_token = token and secrets.compare_digest(token.encode(), settings.sync_token.encode())
-        ok_basic = creds and secrets.compare_digest(creds.password.encode(), settings.admin_password.encode())
-        if not (ok_token or ok_basic):
-            raise HTTPException(401, "Bad or missing token")
+        _check_token_or_basic(request, token, creds)
         started = syncer.start_background("url")
         if "text/html" in request.headers.get("accept", ""):
             return _redirect("Sync started" if started else "A sync is already running")
         return JSONResponse({"status": "started" if started else "busy"}, status_code=202 if started else 409)
+
+    @app.get("/cardio-load")
+    def cardio_load_json(request: Request, days: int = 28, forecast: int = 14, token: str = "",
+                         creds: HTTPBasicCredentials | None = Depends(basic)):
+        _check_token_or_basic(request, token, creds)
+        days = max(1, min(days, 180))
+        forecast = max(0, min(forecast, 28))
+        payload, _ = _cardio_report(days=days, forecast_days=forecast)
+        return payload
+
+    @app.post("/cardio-load/backfill", dependencies=[Depends(auth)])
+    def cardio_load_backfill():
+        now = datetime.now(timezone.utc)
+        rng = (now - timedelta(days=90), now)
+        started = syncer.start_background("cardio-backfill", backfill=rng, cardio_only=True)
+        return _redirect("Importing 90 days of HR history for Cardio Load" if started else "A sync is already running")
 
     @app.get("/", dependencies=[Depends(auth)])
     def index(request: Request, msg: str = ""):
         jobs = scheduler.get_jobs() if scheduler.running else []
         next_run = min((j.next_run_time for j in jobs if j.next_run_time), default=None)
         since = db.get("sync_since")
+        cardio, session_loads = _cardio_report(days=28, forecast_days=14)
         return templates.TemplateResponse(request, "index.html", {
             "msg": msg, "s": settings, "rows": db.recent(100), "last": db.get("last_run"),
             "running": syncer.running, "next_run": next_run,
@@ -140,6 +200,7 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
             "strava": strava, "garmin": garmin,
             "webhook_id": db.get(WEBHOOK_ID), "webhook_error": db.get(WEBHOOK_ERROR), "polar_email": (db.get_secret(POLAR_CREDS) or {}).get("email"),
             "fmt_ts": lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "",
+            "cardio": cardio, "session_loads": session_loads,
         })
 
     @app.post("/sync-now", dependencies=[Depends(auth)])

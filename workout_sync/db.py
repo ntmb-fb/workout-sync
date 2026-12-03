@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS activities (
     skipped_reason TEXT,
     garmin_status TEXT, garmin_detail TEXT, garmin_attempts INTEGER NOT NULL DEFAULT 0,
     polar_status TEXT, polar_detail TEXT, polar_attempts INTEGER NOT NULL DEFAULT 0,
+    hr_hist TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
 """
@@ -39,6 +40,9 @@ class DB:
         self._lock = threading.Lock()
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(activities)")}
+            if "hr_hist" not in cols:
+                self._conn.execute("ALTER TABLE activities ADD COLUMN hr_hist TEXT")
         key = base64.urlsafe_b64encode(hashlib.sha256(secret_key.encode()).digest())
         self._fernet = Fernet(key)
 
@@ -119,3 +123,29 @@ class DB:
     def activity(self, strava_id: int) -> dict | None:
         rows = self._exec("SELECT * FROM activities WHERE strava_id=?", (strava_id,))
         return dict(rows[0]) if rows else None
+
+    def set_hr_hist(self, strava_id: int, hist: dict[str, int]) -> None:
+        self._exec("UPDATE activities SET hr_hist=?, updated_at=? WHERE strava_id=?",
+                   (json.dumps(hist), time.time(), strava_id))
+
+    def activities_missing_hr(self, since_iso: str = "", limit: int = 200) -> list[dict]:
+        where = ["hr_hist IS NULL", "(skipped_reason IS NULL OR skipped_reason != 'manual entry')"]
+        args: list[Any] = []
+        if since_iso:
+            where.append("start_date >= ?")
+            args.append(since_iso)
+        args.append(limit)
+        sql = f"SELECT * FROM activities WHERE {' AND '.join(where)} ORDER BY start_date DESC LIMIT ?"
+        return [dict(r) for r in self._exec(sql, tuple(args))]
+
+    def activities_with_hr(self, since_iso: str = "") -> list[dict]:
+        where = ["hr_hist IS NOT NULL", "(skipped_reason IS NULL OR skipped_reason != 'manual entry')"]
+        args: list[Any] = []
+        if since_iso:
+            where.append("start_date >= ?")
+            args.append(since_iso)
+        sql = (
+            f"SELECT strava_id, start_date, hr_hist FROM activities "
+            f"WHERE {' AND '.join(where)} ORDER BY start_date ASC"
+        )
+        return [dict(r) for r in self._exec(sql, tuple(args))]
