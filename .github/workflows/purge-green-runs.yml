@@ -14,7 +14,7 @@ name: Purge green run logs
 
 on:
   workflow_run:
-    workflows: ["test and build", "Delete merged branches"]
+    workflows: ["test and build", "Delete merged branches", "Clean up Actions storage"]
     types: [completed]
   workflow_dispatch:
 
