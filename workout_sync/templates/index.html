@@ -1,79 +1,5 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>workout-sync</title>
-<style>
-  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2025; --muted:#6b7280; --line:#e5e7eb;
-          --ok:#15803d; --bad:#b91c1c; --warn:#a16207; --accent:#2563eb;
-          --z-detrain:rgba(107,114,128,.11); --z-maint:rgba(37,99,235,.10);
-          --z-prod:rgba(21,128,61,.12); --z-over:rgba(185,28,28,.11);
-          --c-strain:#ea580c; --c-tol:#2563eb; --c-bar:#38bdf8; --c-bar-hi:#0284c7; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#111317; --card:#1a1d23; --fg:#e8eaed; --muted:#9aa0a8; --line:#2c3038;
-            --ok:#4ade80; --bad:#f87171; --warn:#facc15; --accent:#60a5fa;
-            --z-detrain:rgba(154,160,168,.10); --z-maint:rgba(96,165,250,.13);
-            --z-prod:rgba(74,222,128,.12); --z-over:rgba(248,113,113,.13);
-            --c-strain:#fb923c; --c-tol:#60a5fa; --c-bar:#0ea5e9; --c-bar-hi:#38bdf8; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg);
-         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 20px; margin: 4px 0 16px; }
-  h2 { font-size: 15px; margin: 0 0 10px; }
-  .grid { display:grid; gap:12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
-  .muted { color:var(--muted); font-size: 13px; }
-  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
-  .msg { background:var(--card); border-left:4px solid var(--accent); padding:10px 14px; border-radius:6px; margin-bottom:12px; }
-  form { margin: 6px 0 0; }
-  form.inline { display:inline; margin:0; }
-  input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg);
-          color:var(--fg); width:100%; margin-bottom:6px; }
-  button, .btn { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--accent);
-                 background:var(--accent); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
-  button.ghost { background:transparent; color:var(--accent); padding:2px 8px; font-size:13px; }
-  .row { display:flex; gap:8px; align-items:end; flex-wrap:wrap; }
-  .row > div { flex:1; min-width:130px; }
-  .table-wrap { overflow-x:auto; }
-  table { width:100%; border-collapse: collapse; font-size:14px; }
-  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; white-space:nowrap; }
-  td.name { white-space:normal; min-width:160px; }
-  a { color:var(--accent); }
-  .detail { color:var(--muted); font-size:12px; white-space:normal; max-width:260px; }
-  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid var(--line); }
-  .pill.Productive { color:var(--ok); border-color:var(--ok); }
-  .pill.Maintaining { color:var(--accent); border-color:var(--accent); }
-  .pill.Detraining { color:var(--muted); }
-  .pill.Overreaching { color:var(--bad); border-color:var(--bad); }
-  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:10px; margin:10px 0; }
-  .stat { background:var(--bg); border-radius:8px; padding:8px 10px; }
-  .stat .val { font-size:18px; font-weight:600; }
-  .cl-bar { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin:8px 0 6px; }
-  .cl-tabs { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
-  .cl-tabs button { border:0; border-radius:0; background:transparent; color:var(--muted); padding:3px 10px; font-size:12px; font-weight:600; }
-  .cl-tabs button + button { border-left:1px solid var(--line); }
-  .cl-tabs button.active { background:var(--accent); color:#fff; }
-  .cl-toggle { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; }
-  .cl-toggle input { width:auto; margin:0; }
-  .cl-wrap { position:relative; }
-  .cl-subhdr { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); margin:6px 0 2px; }
-  .cl-svg { width:100%; height:auto; display:block; touch-action:pan-y; }
-  .cl-svg text { font-family:inherit; font-size:10.5px; fill:var(--muted); }
-  .cl-tip { position:absolute; top:8px; pointer-events:none; background:var(--card); border:1px solid var(--line);
-            border-radius:8px; padding:7px 10px; font-size:12px; box-shadow:0 4px 16px rgba(0,0,0,.15);
-            display:none; z-index:5; min-width:175px; }
-  .legend { display:flex; gap:14px; font-size:12px; color:var(--muted); flex-wrap:wrap; align-items:center; justify-content:space-between; margin-top:4px; }
-  .sw { display:inline-block; width:10px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
-</style>
-</head>
-<body>
-<main>
-  <h1>workout-sync</h1>
-  {% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
-
+{% extends "base.html" %}
+{% block content %}
   <div class="card">
     <div class="row">
       <div>
@@ -108,8 +34,8 @@
           </h2>
           <div class="muted">HR {{ cardio.settings.hr_rest }}–{{ cardio.settings.hr_max }} bpm ({{ cardio.settings.sex }}) · injury/illness risk: {{ t.risk|lower|replace('_', ' ') }}</div>
         </div>
-        <div style="flex:0; white-space:nowrap">
-          <a href="/cardio-load" class="btn ghost" style="border:1px solid var(--line); color:var(--accent); background:transparent; padding:4px 10px; font-size:13px;">JSON</a>
+        <div style="white-space:nowrap; text-align:right">
+          <a href="/cardio-load" class="btn ghost">JSON</a>
           {% if strava.connected %}<form class="inline" method="post" action="/cardio-load/backfill"><button class="ghost">Import 90d history</button></form>{% endif %}
         </div>
       </div>
@@ -250,7 +176,8 @@
     </table></div>
     {% endif %}
   </div>
-</main>
+{% endblock %}
+{% block scripts %}
 {% if cardio.enabled %}
 <script>
 (() => {
@@ -537,5 +464,4 @@
 })();
 </script>
 {% endif %}
-</body>
-</html>
+{% endblock %}

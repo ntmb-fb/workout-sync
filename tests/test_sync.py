@@ -38,7 +38,7 @@ def test_device_filter_and_manual(settings, fake_strava):
     s.run()
     assert {x[1] for x in log} == {1}
     assert db.activity(2)["garmin_status"] == D.SKIPPED
-    assert "not in DEVICE_FILTER" in db.activity(2)["skipped_reason"]
+    assert "not in the device filter" in db.activity(2)["skipped_reason"]
     assert db.activity(3)["skipped_reason"] == "manual entry"
 
 

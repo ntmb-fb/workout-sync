@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>workout-sync</title>
+<style>
+  /* Looks like the default light and dark themes of iced (https://iced.rs): colors, 2px corners, flat widgets */
+  :root { color-scheme: light dark;
+          --bg:#fff; --card:#f5f5f5; --weak:#dedede; --strong:#cecece; --line:#dedede; --fg:#000; --muted:#5f5f5f;
+          --primary:#5865f2; --primary-strong:#3f46d1; --accent:#4752d6;
+          --ok:#12664f; --bad:#b53532; --warn:#8a5a14;
+          --z-detrain:rgba(107,114,128,.11); --z-maint:rgba(88,101,242,.12);
+          --z-prod:rgba(18,102,79,.13); --z-over:rgba(195,66,63,.12);
+          --c-strain:#b77e33; --c-tol:#5865f2; --c-bar:#a5acf6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#2b2d31; --card:#323539; --weak:#45474b; --strong:#525459; --line:#45474b; --fg:#e6e6e6; --muted:#abadb2;
+            --primary-strong:#7386ff; --accent:#a0abff;
+            --ok:#5cc3a1; --bad:#ff8f88; --warn:#ffc14e;
+            --z-detrain:rgba(154,160,168,.10); --z-maint:rgba(88,101,242,.22);
+            --z-prod:rgba(18,102,79,.38); --z-over:rgba(195,66,63,.22);
+            --c-strain:#ffc14e; --c-tol:#8f9bff; --c-bar:#5865f2; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font: 16px/1.3 "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 28px; font-weight: 400; margin: 0 0 14px; }
+  h2 { font-size: 20px; font-weight: 400; margin: 0 0 10px; }
+  .grid { display:grid; gap:10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:5px; padding:15px; margin-bottom:10px; }
+  .muted { color:var(--muted); font-size: 14px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .msg { background:var(--primary); color:#fff; padding:10px; border-radius:2px; margin-bottom:10px; }
+  form { margin: 8px 0 0; }
+  form.inline { display:inline; margin:0; }
+  input, select { font:inherit; padding:5px; border:1px solid var(--strong); border-radius:2px; background:var(--bg);
+          color:var(--fg); width:100%; min-height:32px; margin-bottom:5px; }
+  input:hover { border-color:var(--fg); }
+  input:focus, select:hover, select:focus { border-color:var(--primary-strong); outline:none; }
+  input::placeholder { color:var(--muted); opacity:1; }
+  select { background:var(--weak); padding:5px 10px; }
+  input[type=checkbox] { appearance:none; flex:none; width:16px; height:16px; min-height:0; margin:0; padding:0; cursor:pointer; }
+  input[type=checkbox]:checked { border-color:var(--primary); background:var(--primary) center/12px no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2'%3E%3Cpath d='M2 6.5 5 9.5 10 3'/%3E%3C/svg%3E"); }
+  input[type=checkbox].toggler { width:32px; border:0; border-radius:8px; transition:background-position .15s;
+    background:var(--strong) radial-gradient(circle, var(--bg) 5.5px, transparent 6px) -8px 0/32px 16px no-repeat; }
+  input[type=checkbox].toggler:checked { background:var(--primary) radial-gradient(circle, #fff 5.5px, transparent 6px) 8px 0/32px 16px no-repeat; }
+  button, .btn { font:inherit; padding:5px 10px; border-radius:2px; border:0;
+                 background:var(--primary); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
+  button:hover, .btn:hover { background:var(--primary-strong); }
+  button.ghost, .btn.ghost { background:var(--weak); color:var(--fg); padding:3px 8px; font-size:14px; }
+  button.ghost:hover, .btn.ghost:hover { background:var(--strong); }
+  :is(a, button, .btn, input[type=checkbox]):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .row { display:flex; gap:8px; align-items:end; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:130px; }
+  .table-wrap { overflow-x:auto; }
+  table { width:100%; border-collapse: collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; white-space:nowrap; }
+  td.name { white-space:normal; min-width:160px; }
+  a { color:var(--accent); }
+  .detail { color:var(--muted); font-size:12px; white-space:normal; max-width:260px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:2px; font-size:13px; border:1px solid var(--line); }
+  .pill.Productive { color:var(--ok); border-color:var(--ok); }
+  .pill.Maintaining { color:var(--accent); border-color:var(--accent); }
+  .pill.Detraining { color:var(--muted); }
+  .pill.Overreaching { color:var(--bad); border-color:var(--bad); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:10px; margin:10px 0; }
+  .stat { background:var(--bg); border-radius:2px; padding:8px 10px; }
+  .stat .val { font-size:20px; }
+  .cl-bar { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin:8px 0 6px; }
+  .cl-tabs { display:inline-flex; border:1px solid var(--line); border-radius:2px; overflow:hidden; }
+  .cl-tabs button { border:0; border-radius:0; background:transparent; color:var(--muted); padding:3px 10px; font-size:13px; }
+  .cl-tabs button + button { border-left:1px solid var(--line); }
+  .cl-tabs button:hover { background:var(--weak); }
+  .cl-tabs button.active { background:var(--primary); color:#fff; }
+  .cl-toggle { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; }
+  .cl-wrap { position:relative; }
+  .cl-subhdr { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); margin:6px 0 2px; }
+  .cl-subhdr .muted { font-size:12px; }
+  .cl-svg { width:100%; height:auto; display:block; touch-action:pan-y; }
+  .cl-svg text { font-family:inherit; font-size:10.5px; fill:var(--muted); }
+  .cl-tip { position:absolute; top:8px; pointer-events:none; background:var(--card); border:1px solid var(--line);
+            border-radius:2px; padding:7px 10px; font-size:13px;
+            display:none; z-index:5; min-width:175px; }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--muted); flex-wrap:wrap; align-items:center; justify-content:space-between; margin-top:4px; }
+  .sw { display:inline-block; width:10px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+  .tabs { display:flex; gap:5px; padding-bottom:10px; border-bottom:1px solid var(--strong); margin-bottom:15px; }
+  .tabs a { padding:5px 10px; border-radius:2px; color:var(--fg); background:var(--card); text-decoration:none; }
+  .tabs a:hover { background:var(--weak); }
+  .tabs a.active { background:var(--primary); color:#fff; }
+  .fields { display:grid; gap:12px 20px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); }
+  .field label { display:block; margin-bottom:5px; }
+  .field label:has(input) { display:flex; align-items:center; gap:8px; width:fit-content; cursor:pointer; }
+  .field .clear { font-size:14px; }
+  .field input.invalid { border-color:var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>workout-sync</h1>
+  <nav class="tabs">
+    <a href="/"{% if request.url.path == '/' %} class="active" aria-current="page"{% endif %}>Overview</a>
+    <a href="/settings"{% if request.url.path == '/settings' %} class="active" aria-current="page"{% endif %}>Settings</a>
+  </nav>
+  {% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+
+  {% block content %}{% endblock %}
+</main>
+{% block scripts %}{% endblock %}
+</body>
+</html>

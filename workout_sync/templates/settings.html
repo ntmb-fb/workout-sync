@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+  <form method="post" action="/settings" autocomplete="off">
+    {% for title, fields in sections %}
+    <div class="card">
+      <h2>{{ title }}</h2>
+      <div class="fields">
+        {% for f in fields %}
+        {% set err = errors.get(f.name) %}
+        <div class="field">
+          {% if f.kind == 'bool' %}
+            <label><input class="toggler" type="checkbox" name="{{ f.name }}" value="on"{% if checked(f) %} checked{% endif %}>{{ f.label }}</label>
+          {% else %}
+            <label for="{{ f.name }}">{{ f.label }}</label>
+            {% if f.kind == 'select' %}
+              <select id="{{ f.name }}" name="{{ f.name }}">
+                {% for o in f.options %}<option{% if o == value(f) %} selected{% endif %}>{{ o }}</option>{% endfor %}
+              </select>
+            {% elif f.kind == 'password' %}
+              <input id="{{ f.name }}" name="{{ f.name }}" type="password" autocomplete="new-password"
+                     placeholder="{{ 'Saved. Type to replace it' if s[f.name] else 'Not set' }}">
+              {% if s[f.name] %}<label class="clear"><input type="checkbox" name="clear_{{ f.name }}" value="on">Remove the saved one</label>{% endif %}
+            {% else %}
+              <input id="{{ f.name }}" name="{{ f.name }}" type="text" value="{{ value(f) }}" placeholder="{{ f.placeholder }}"
+                     {% if f.kind == 'number' %}inputmode="numeric" {% endif %}{% if f.name == 'timezone' %}list="timezones" {% endif %}{% if f.required %}required {% endif %}{% if err %}class="invalid" {% endif %}spellcheck="false" autocapitalize="off">
+            {% endif %}
+          {% endif %}
+          {% if err %}<div class="bad">{{ err }}</div>{% endif %}
+          {% if f.help %}<div class="muted">{{ f.help }}</div>{% endif %}
+          {% if f.name == 'public_url' %}<div class="warn" id="origin-hint" hidden></div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+    <datalist id="timezones">{% for z in timezones %}<option value="{{ z }}">{% endfor %}</datalist>
+    <button>Save settings</button>
+    <span class="muted">Changes apply right away, no restart needed.</span>
+  </form>
+{% endblock %}
+{% block scripts %}
+<script>
+  const hint = document.getElementById("origin-hint");
+  if (document.getElementById("public_url").value.replace(/\/+$/, "") !== location.origin) {
+    hint.textContent = "You opened this page on " + location.origin;
+    hint.hidden = false;
+  }
+</script>
+{% endblock %}
