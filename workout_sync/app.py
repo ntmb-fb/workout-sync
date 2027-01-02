@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 
-from . import config
+from . import __version__, config
 from . import db as D
 from .cardio import SessionLoad, build_report, cardio_load_from_hist, local_date
 from .config import Settings
@@ -70,6 +70,7 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
     syncer = Syncer(settings, db, strava, {"garmin": upload_garmin, "polar": upload_polar})
 
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+    templates.env.globals["version"] = __version__
     basic = HTTPBasic(auto_error=False)
 
     def auth(creds: HTTPBasicCredentials | None = Depends(basic)):
