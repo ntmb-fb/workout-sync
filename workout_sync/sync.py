@@ -121,7 +121,7 @@ class Syncer:
             elif cardio_only:
                 reason = "cardio load history"
             elif not device_matches(device, self.s.device_filter):
-                reason = f"device '{device or 'unknown'}' not in DEVICE_FILTER"
+                reason = f"device '{device or 'unknown'}' not in the device filter"
             self.db.add_activity(aid, detail.get("name", ""), detail.get("sport_type", ""),
                                  detail.get("start_date", ""), device, targets, reason)
             if not reason:

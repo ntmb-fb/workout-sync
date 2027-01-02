@@ -6,11 +6,12 @@ import logging
 import secrets
 import threading
 import time
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -19,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 
+from . import config
 from . import db as D
 from .cardio import SessionLoad, build_report, cardio_load_from_hist, local_date
 from .config import Settings
@@ -34,8 +36,8 @@ WEBHOOK_ID = "strava_webhook_id"
 WEBHOOK_ERROR = "strava_webhook_error"
 
 
-def _redirect(msg: str = "") -> RedirectResponse:
-    return RedirectResponse("/" + (f"?msg={quote(msg)}" if msg else ""), status_code=303)
+def _redirect(msg: str = "", path: str = "/") -> RedirectResponse:
+    return RedirectResponse(path + (f"?msg={quote(msg)}" if msg else ""), status_code=303)
 
 
 def _today_in_tz(tz_name: str) -> datetime:
@@ -47,10 +49,11 @@ def _today_in_tz(tz_name: str) -> datetime:
 
 
 def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garmin | None = None,
-               start_scheduler: bool = True) -> FastAPI:
+               start_scheduler: bool = True, env: Mapping[str, str] | None = None) -> FastAPI:
+    """env: where to look for variables from older versions that now live on the Settings tab."""
     db = D.DB(settings.data_dir / "workout-sync.db", settings.secret_key)
-    strava = strava or Strava(db, settings.strava_client_id, settings.strava_client_secret,
-                              f"{settings.public_url}/strava/callback")
+    config.load(settings, db, env or {})
+    strava = strava or Strava(db, "", "", "")  # apply_settings fills these in
     garmin = garmin or Garmin(settings.data_dir / "garmin")
 
     def upload_garmin(w: Workout, fit_path: Path):
@@ -83,7 +86,7 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
 
     def _cardio_report(days: int = 28, forecast_days: int = 14) -> tuple[dict, dict[int, tuple[float, str]]]:
         if not settings.cardio_enabled:
-            return {"enabled": False, "reason": "Set HR_MAX and HR_REST in .env to enable Cardio Load."}, {}
+            return {"enabled": False, "reason": "Set your max and resting heart rate in Settings to turn on Cardio Load."}, {}
         today = _today_in_tz(settings.timezone).date()
         since_iso = (today - timedelta(days=max(days, 28) + 100)).isoformat()
         sessions: list[SessionLoad] = []
@@ -111,18 +114,31 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
         return payload, session_meta
 
     scheduler = BackgroundScheduler(timezone=settings.timezone)
-    for t in settings.sync_times:
-        hh, mm = t.split(":")
-        scheduler.add_job(lambda: syncer.run("schedule"), CronTrigger(hour=int(hh), minute=int(mm),
-                                                                       timezone=settings.timezone))
+
+    def apply_settings() -> None:
+        """Pass the current settings on to the parts that keep their own copy."""
+        logging.getLogger().setLevel(settings.log_level)
+        strava.client_id = settings.strava_client_id
+        strava.client_secret = settings.strava_client_secret
+        strava.redirect_uri = f"{settings.public_url}/strava/callback"
+        scheduler.remove_all_jobs()
+        for t in settings.sync_times:
+            hh, mm = t.split(":")
+            scheduler.add_job(lambda: syncer.run("schedule"),
+                              CronTrigger(hour=int(hh), minute=int(mm), timezone=settings.timezone))
+
+    apply_settings()
+
+    def fmt_ts(ts: float | None) -> str:
+        return datetime.fromtimestamp(ts, ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M") if ts else ""
 
     def ensure_webhook() -> str:
         """Make sure Strava pushes events to our callback URL. Returns a status message."""
         callback = settings.webhook_callback
         if not callback:
-            return "Set WEBHOOK_URL first"
+            return "Set the webhook address in Settings first"
         if not settings.strava_client_id:
-            return "Set STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET first"
+            return "Set the Strava client ID and secret in Settings first"
         try:
             sub_id = None
             for sub in strava.list_subscriptions():
@@ -196,12 +212,61 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
         return templates.TemplateResponse(request, "index.html", {
             "msg": msg, "s": settings, "rows": db.recent(100), "last": db.get("last_run"),
             "running": syncer.running, "next_run": next_run,
-            "since": datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M") if since else None,
+            "since": fmt_ts(since),
             "strava": strava, "garmin": garmin,
             "webhook_id": db.get(WEBHOOK_ID), "webhook_error": db.get(WEBHOOK_ERROR), "polar_email": (db.get_secret(POLAR_CREDS) or {}).get("email"),
-            "fmt_ts": lambda ts: datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "",
+            "fmt_ts": fmt_ts,
             "cardio": cardio, "session_loads": session_loads,
         })
+
+    # ---- Settings
+
+    def settings_page(request: Request, msg: str = "", form: Mapping | None = None, errors: dict | None = None):
+        """form: what the user just typed, when it had errors."""
+        def value(f: config.Field) -> str:
+            return f.show(settings) if form is None else str(form.get(f.name, ""))
+
+        def checked(f: config.Field) -> bool:
+            return getattr(settings, f.name) if form is None else bool(form.get(f.name))
+
+        return templates.TemplateResponse(request, "settings.html", {
+            "msg": msg, "s": settings, "sections": config.SECTIONS, "errors": errors or {},
+            "value": value, "checked": checked, "timezones": sorted(available_timezones()),
+        }, status_code=400 if errors else 200)
+
+    def same_site(request: Request) -> None:
+        """Browsers send the saved login along with forms on other websites, so refuse those."""
+        site, origin = request.headers.get("sec-fetch-site"), request.headers.get("origin")
+        if site:
+            ok = site in ("same-origin", "none")
+        elif origin:  # plain http: browsers leave Sec-Fetch-Site out
+            ok = urlsplit(origin).netloc in (request.headers.get("host"), request.headers.get("x-forwarded-host"),
+                                             urlsplit(settings.public_url).netloc)
+        else:
+            ok = True  # not a browser
+        if not ok:
+            raise HTTPException(403, "Open the Settings tab and save from there")
+
+    @app.get("/settings", dependencies=[Depends(auth)])
+    def settings_get(request: Request, msg: str = ""):
+        return settings_page(request, msg)
+
+    @app.post("/settings", dependencies=[Depends(auth), Depends(same_site)])
+    async def settings_save(request: Request):
+        form = await request.form()
+        values, errors = config.parse_form(settings, form)
+        if errors:
+            return settings_page(request, "Nothing saved yet. Please fix the fields marked in red.", form, errors)
+
+        def webhook_inputs():
+            return settings.webhook_url, settings.strava_client_id, settings.strava_client_secret
+
+        before = webhook_inputs()
+        config.save(settings, db, values)
+        apply_settings()
+        if webhook_inputs() != before and settings.webhook_url and settings.strava_client_id:
+            threading.Thread(target=ensure_webhook, daemon=True).start()
+        return _redirect("Settings saved", "/settings")
 
     @app.post("/sync-now", dependencies=[Depends(auth)])
     def sync_now():
@@ -236,7 +301,7 @@ def create_app(settings: Settings, *, strava: Strava | None = None, garmin: Garm
     @app.get("/strava/connect", dependencies=[Depends(auth)])
     def strava_connect():
         if not settings.strava_client_id:
-            return _redirect("Set STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET first")
+            return _redirect("Set the Strava client ID and secret in Settings first")
         state = secrets.token_urlsafe(16)
         db.set("strava_state", state)
         return RedirectResponse(strava.authorize_url(state))

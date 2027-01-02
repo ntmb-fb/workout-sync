@@ -51,8 +51,8 @@ You need a Docker host on x86-64 (amd64), Docker Compose, and accounts on Strava
 Make a folder, e.g. `workout-sync/`, and put two files in it:
 
 - [`docker-compose.yml`](docker-compose.yml)
-- `.env`: copy [`.env.example`](.env.example) and fill it in. Generate the secrets with
-  `openssl rand -hex 16` and `openssl rand -hex 32`.
+- `.env`: copy [`.env.example`](.env.example) and fill it in. Generate `SECRET_KEY` with
+  `openssl rand -hex 32`.
 
 Then run:
 
@@ -69,8 +69,9 @@ Data (database, Garmin tokens, generated FIT files) is stored in `./data`.
 
 ### 3. Connect your accounts
 
-Open `PUBLIC_URL` (e.g. `http://192.168.1.10:8080`) and log in with any user name and your
-`ADMIN_PASSWORD`. Then:
+Open the web UI (e.g. `http://192.168.1.10:8080`) and log in with any user name and your
+`ADMIN_PASSWORD`. On the **Settings** tab, fill in the address of the page and your Strava client ID and
+secret, and save. Then, on the **Overview** tab:
 
 1. **Connect Strava** and allow access to your activities.
 2. **Connect Garmin**: enter your email and password. If you use two-step verification,
@@ -93,7 +94,7 @@ Check the activity in Garmin Connect and Polar Flow.
 ## Sync on demand (optional)
 
 `POST http://<host>:8080/sync?token=<SYNC_TOKEN>` starts a sync right away.
-The token can also be sent in an `X-Sync-Token` header.
+The sync token is on the **Settings** tab. It can also be sent in an `X-Sync-Token` header.
 
 **iOS Shortcut that syncs right after a workout:**
 
@@ -115,9 +116,9 @@ scheduled time. For this, Strava must be able to reach the container from the in
 1. Make the container reachable from the internet over HTTPS, for example with your NAS's reverse
    proxy, a Cloudflare Tunnel or Tailscale Funnel. Strava only calls `/strava/webhook`. If your
    proxy can, forward only that path. The rest of the UI is password protected either way.
-2. Set `WEBHOOK_URL` in `.env` to that public address, e.g. `https://sync.example.com`, and
-   restart the container.
-3. workout-sync registers the webhook with Strava on startup. The Strava card in the UI shows
+2. Enter that public address, e.g. `https://sync.example.com`, as **Webhook address** on the
+   **Settings** tab and save.
+3. workout-sync registers the webhook with Strava. The Strava card in the UI shows
    whether it is active, and has a button to set it up again.
 
 Strava allows one webhook per API app. If your app already has one for another address,
@@ -126,33 +127,27 @@ events it couldn't deliver.
 
 ## Settings
 
-All settings are environment variables in `.env`.
+Almost everything is on the **Settings** tab of the web UI. Changes apply right away, without a restart.
+Passwords and tokens are stored encrypted with `SECRET_KEY`. The time zone is `Europe/Copenhagen` by default.
+
+Only these stay environment variables in `.env`, because the app needs them before it can show the tab:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PUBLIC_URL` | `http://localhost:8080` | URL of the web UI. Strava redirects back to it. |
 | `ADMIN_PASSWORD` | – (required) | Web UI password. |
-| `SYNC_TOKEN` | – (required) | Secret for the `/sync` URL. |
-| `SECRET_KEY` | – (required) | Encrypts stored Strava and Polar credentials. |
-| `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` | – | From your Strava API app. |
-| `TZ` | `UTC` | Time zone for the schedule. |
-| `SYNC_TIMES` | `06:00,12:00,18:00,23:00` | When to sync. Empty = only on demand. |
-| `DEVICE_FILTER` | `WorkOutDoors` | Comma-separated. Only sync activities whose Strava device name contains one of these. Empty = all. |
-| `GARMIN_ENABLED`, `POLAR_ENABLED` | `true` | Turn a service on or off. |
-| `GARMIN_SPOOF_DEVICE` | `false` | Label the FIT file as a Garmin watch, so Garmin calculates Training Effect, Load and Status from it. |
-| `GARMIN_SPOOF_PRODUCT` | `3113` | Garmin product id used when spoofing (3113 = Forerunner 945). |
-| `WEBHOOK_URL` | – | Public HTTPS address Strava can reach. Turns on the Strava webhook. Empty = off. |
-| `MAX_ATTEMPTS` | `3` | Automatic retries before an activity needs a manual resend. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_TO` | – | Failure emails. For Gmail, use `smtp.gmail.com`, port `587` and an [app password](https://myaccount.google.com/apppasswords). |
+| `SECRET_KEY` | – (required) | Encrypts stored passwords and tokens. If you change it, enter them again. |
 | `PORT` | `8080` | Port inside the container. |
-| `LOG_LEVEL` | `INFO` | Log detail. |
-| `HR_MAX`, `HR_REST`, `SEX` | `0`, `0`, `male` | Optional max/resting heart rate (bpm) and sex (`male`/`female`) for Polar-compatible Cardio Load. |
+| `DATA_DIR` | `/data` | Data folder inside the container. |
+
+**Updating from an older version:** the other variables in your `.env` (`TZ`, `SYNC_TIMES`, `STRAVA_CLIENT_ID` and
+so on) are copied to the Settings tab the first time the new version starts. After that they are ignored, and
+you can remove them from `.env`.
 
 ## Troubleshooting
 
 - **Status and errors** are shown in the web UI. More detail: `docker logs workout-sync`.
-- **"Skipped: device … not in DEVICE_FILTER"**: the activity came from another device. Press
-  **Send** to sync it anyway, or change `DEVICE_FILTER`.
+- **"Skipped: device … not in the device filter"**: the activity came from another device. Press
+  **Send** to sync it anyway, or change **Devices** on the **Settings** tab.
 - **Garmin login fails or is blocked**: Garmin changes its login now and then. Update the
   image (`docker compose pull && docker compose up -d`). Fixes usually arrive through the
   [python-garminconnect](https://github.com/cyberjunky/python-garminconnect) library.
@@ -172,7 +167,7 @@ See [docs/polar-protocol.md](docs/polar-protocol.md).
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest
-DATA_DIR=./data ADMIN_PASSWORD=x SYNC_TOKEN=x SECRET_KEY=x python -m workout_sync
+DATA_DIR=./data ADMIN_PASSWORD=x SECRET_KEY=x python -m workout_sync
 ```
 
 Code layout (`workout_sync/`):
@@ -185,6 +180,7 @@ Code layout (`workout_sync/`):
 | `polar.py` | `Workout` → Polar protobuf messages and upload |
 | `cardio.py` | Polar-compatible TRIMP, Strain, Tolerance and Cardio Load Status |
 | `sync.py` | One sync run: find new activities, upload, retry |
+| `config.py` | Settings: fields on the Settings tab, checks, storage, import of old variables |
 | `app.py` | Web UI, `/sync`, `/cardio-load`, Strava webhook, schedule |
 
 A GitHub Action runs the tests and publishes the `linux/amd64` image to Docker Hub on every push to `main`.
