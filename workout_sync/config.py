@@ -28,7 +28,7 @@ class Settings:
     admin_password: str = ""
     secret_key: str = ""
     # From the Settings tab
-    public_url: str = "http://localhost:8080"
+    public_url: str = "http://localhost:8777"
     sync_token: str = ""
     strava_client_id: str = ""
     strava_client_secret: str = ""

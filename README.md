@@ -69,7 +69,7 @@ Data (database, Garmin tokens, generated FIT files) is stored in `./data`.
 
 ### 3. Connect your accounts
 
-Open the web UI (e.g. `http://192.168.1.10:8080`) and log in with any user name and your
+Open the web UI (e.g. `http://192.168.1.10:8777`) and log in with any user name and your
 `ADMIN_PASSWORD`. On the **Settings** tab, fill in the address of the page and your Strava client ID and
 secret, and save. Then, on the **Overview** tab:
 
@@ -93,7 +93,7 @@ Check the activity in Garmin Connect and Polar Flow.
 
 ## Sync on demand (optional)
 
-`POST http://<host>:8080/sync?token=<SYNC_TOKEN>` starts a sync right away.
+`POST http://<host>:8777/sync?token=<SYNC_TOKEN>` starts a sync right away.
 The sync token is on the **Settings** tab. It can also be sent in an `X-Sync-Token` header.
 
 **iOS Shortcut that syncs right after a workout:**
@@ -101,7 +101,7 @@ The sync token is on the **Settings** tab. It can also be sent in an `X-Sync-Tok
 1. Shortcuts app → **Automation** → **New Automation** → **App** → choose your workout app →
    **Is Closed** → **Run Immediately**.
 2. Add the action **Get Contents of URL**:
-   - URL: `http://<host>:8080/sync?token=<SYNC_TOKEN>`
+   - URL: `http://<host>:8777/sync?token=<SYNC_TOKEN>`
    - Method: `POST`
 
 Your phone must be able to reach the host, so this only works on your home network or over VPN.
@@ -136,12 +136,16 @@ Only these stay environment variables in `.env`, because the app needs them befo
 | --- | --- | --- |
 | `ADMIN_PASSWORD` | – (required) | Web UI password. |
 | `SECRET_KEY` | – (required) | Encrypts stored passwords and tokens. If you change it, enter them again. |
-| `PORT` | `8080` | Port inside the container. |
+| `PORT` | `8777` | Port inside the container. |
 | `DATA_DIR` | `/data` | Data folder inside the container. |
 
 **Updating from an older version:** the other variables in your `.env` (`TZ`, `SYNC_TIMES`, `STRAVA_CLIENT_ID` and
 so on) are copied to the Settings tab the first time the new version starts. After that they are ignored, and
 you can remove them from `.env`.
+
+The default port changed from `8080` to `8777`. If your `docker-compose.yml` still says `"8080:8080"`, change it to
+`"8080:8777"` to keep your address. Or use `"8777:8777"` and update the address on the **Settings** tab, any
+iOS Shortcut and your reverse proxy. If you set `PORT` in `.env` yourself, nothing changes.
 
 ## Troubleshooting
 
