@@ -16,7 +16,7 @@ def main() -> None:
     settings.check()
     for h in logging.getLogger().handlers:  # log times follow the time zone setting
         h.formatter.converter = lambda ts: datetime.fromtimestamp(ts, ZoneInfo(settings.timezone)).timetuple()
-    uvicorn.run(create_app(settings, env=os.environ), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")),
+    uvicorn.run(create_app(settings, env=os.environ), host="0.0.0.0", port=int(os.environ.get("PORT", "8777")),
                 log_level="warning")
 
 

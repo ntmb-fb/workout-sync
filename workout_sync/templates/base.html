@@ -98,7 +98,7 @@
 </head>
 <body>
 <main>
-  <h1>workout-sync</h1>
+  <h1>workout-sync <span class="muted">v{{ version }}</span></h1>
   <nav class="tabs">
     <a href="/"{% if request.url.path == '/' %} class="active" aria-current="page"{% endif %}>Overview</a>
     <a href="/settings"{% if request.url.path == '/settings' %} class="active" aria-current="page"{% endif %}>Settings</a>
